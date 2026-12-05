@@ -18,13 +18,13 @@ import { createCertificateRequest } from "./csr";
  * in-flight http-01 order needs.
  *
  * The manager never touches the listener itself — `start.ts` hands it an
- * `onCertificate` callback (`server.setSecureContext`) and an
+ * `onCertificate` callback (which rebinds the listener onto the new chain) and an
  * `ensureChallengeListener` hook, so this file stays testable without sockets.
  */
 
 /** The account key: one ACME account per service, reused across renewals. */
 export const ACCOUNT_KEY_FILE = "account.key";
-/** The certificate key. Kept across renewals so `setSecureContext` can reuse it. */
+/** The certificate key. Kept across renewals so a rebind can reuse it. */
 export const CERTIFICATE_KEY_FILE = "privkey.pem";
 /** Leaf first, then the intermediates. */
 export const CERTIFICATE_CHAIN_FILE = "fullchain.pem";
