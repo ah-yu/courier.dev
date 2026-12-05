@@ -1,5 +1,6 @@
 import { isIP } from "net";
 import crypto from "crypto";
+import { connect as tlsConnect } from "tls";
 import type { WsServerMessage } from "@courier/shared";
 import { HTTP, WsClientMessageSchema } from "@courier/shared/wire";
 import { createServerApp } from "../index";
@@ -45,12 +46,11 @@ export interface StartedServer {
   /**
    * The listener, or **null** while TLS is configured but no certificate exists yet.
    *
-   * That is the one state change of the Bun port: an `https.Server` can bind with no
-   * certificate and fail handshakes until `setSecureContext` swaps one in; `Bun.serve`
-   * cannot — the key pair is part of the listen call. Waiting for the certificate
-   * before binding turns "not ready
-   * yet" into a closed port — the one answer every client already understands —
-   * instead of a TLS error that looks like a misconfiguration.
+   * `Bun.serve` cannot bind without a key pair — the pair is part of the listen
+   * call — so waiting for the certificate before binding turns "not ready yet"
+   * into a closed port, the one answer every client already understands, instead
+   * of a TLS error that looks like a misconfiguration. A renewal keeps this
+   * field pointing at whichever listener is currently accepting.
    */
   readonly server: Bun.Server<WsData> | null;
   /** The listener once it is up. Already resolved when TLS is off or a certificate exists. */
@@ -62,9 +62,9 @@ export interface StartedServer {
   /**
    * Act as if the ACME manager had just produced a certificate: the same call the
    * manager makes, exposed so a test can exercise the first-certificate bind and a
-   * renewal reload without standing up an ACME server.
+   * renewal swap without standing up an ACME server.
    */
-  installCertificate(certificate: CertificatePair): void;
+  installCertificate(certificate: CertificatePair): Promise<void>;
   /** Present only when `TLS_NAME` is set; absent in the plain-HTTP path. */
   tls?: TlsRuntime;
 }
@@ -94,24 +94,149 @@ export function startServer(options: StartOptions = {}): StartedServer {
   });
 
   const tlsName = config.TLS_NAME.trim();
-  const applyCertificate = (certificate: CertificatePair): void => {
-    if (server) {
-      // A renewal: reload applies to new handshakes and keeps established sockets.
-      // Bun's `reload` types ask for the whole options object even though the
-      // runtime keeps the omitted fields (the fetch handler, the port, `websocket`).
-      server.reload({ tls: { cert: certificate.cert, key: certificate.key } } as never);
-      logger.info(`TLS: certificate reloaded for ${tlsName}`);
+
+  /** Set once `stop()` runs: nothing may bind a listener after it. */
+  let stopped = false;
+
+  /**
+   * Certificates arrive one at a time and a renewal must never bind while another
+   * is mid-swap, so the manager's fire-and-forget callbacks are serialised here.
+   * The returned promise is for callers that want the answer (the renewal test).
+   */
+  let installing: Promise<void> = Promise.resolve();
+  const applyCertificate = (certificate: CertificatePair): Promise<void> => {
+    installing = installing.then(
+      () => apply(certificate),
+      () => apply(certificate),
+    );
+    return installing;
+  };
+
+  /** Bind the first listener, or swap a renewed key pair into the running one. */
+  async function apply(certificate: CertificatePair): Promise<void> {
+    if (stopped) return;
+    if (!server) {
+      // The first certificate: this is what starts the listener under TLS.
+      server = startListener(certificate);
+      signalReady(server);
+      logUrls();
       return;
     }
-    // The first certificate: this is what starts the listener under TLS.
-    server = startListener(certificate);
-    signalReady(server);
-    logUrls();
-  };
-  const tls = tlsName === "" ? null : createTlsRuntime(tlsName, applyCertificate);
+    await rebind(certificate);
+  }
 
-  /** Bind the listener. Called immediately without TLS, or once a certificate exists. */
-  function startListener(certificate: CertificatePair | null): Bun.Server<WsData> {
+  /**
+   * Replace the running listener's key pair without restarting the process.
+   *
+   * `Bun.serve`'s `reload()` is not a way to do this: it replaces the fetch
+   * handler and keeps the key pair the listener was bound with, so a reloaded
+   * server keeps answering with the old chain until it is bound again (measured
+   * on Bun 1.4.4 — the previous code logged "certificate reloaded" and then
+   * served the expired certificate, so every deployment went dark the day its
+   * first certificate ran out).
+   *
+   * The port cannot be shared while both listeners exist: `reusePort` would make
+   * it shareable for the life of the process, so a second `courier start` — or a
+   * dev-loop probe asking whether a port is free — would bind beside this one
+   * instead of failing, and the two would split traffic over one database. The
+   * old listener is therefore closed first and the replacement bound in its
+   * place. That costs the open connections, which reconnect: a renewal runs 72 h
+   * before expiry, so neither chain has expired and no client sees a certificate
+   * problem, only a dropped socket.
+   */
+  async function rebind(certificate: CertificatePair): Promise<void> {
+    const previous = server;
+    if (!previous) return;
+    // A malformed or mismatched pair must fail here, while the old listener is
+    // still serving, instead of after it has been closed. Binding it on an
+    // ephemeral port runs the same TLS setup the replacement will use.
+    validatePair(certificate);
+    // `PORT=0` means "the OS picks one", and the replacement has to keep the
+    // port the OS actually picked rather than asking for another one.
+    const bindPort = previous.port ?? port;
+    await previous.stop(true);
+    server = null;
+    const replacement = await bindWithRetry(certificate, bindPort);
+    if (stopped) {
+      // `stop()` ran while the replacement was binding; nothing may outlive it.
+      await replacement.stop(true);
+      return;
+    }
+    server = replacement;
+    await expectServed(replacement, certificate);
+    logger.info(`TLS: certificate reloaded for ${tlsName}`);
+  }
+
+  /**
+   * Bind the replacement, retrying briefly: the port this process just released
+   * can take a moment to accept a new listener.
+   */
+  async function bindWithRetry(
+    certificate: CertificatePair,
+    bindPort: number,
+  ): Promise<Bun.Server<WsData>> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return startListener(certificate, bindPort);
+      } catch (error) {
+        lastError = error;
+        await Bun.sleep(50 * (attempt + 1));
+      }
+    }
+    throw lastError;
+  }
+
+  /** Fail loudly when the listener that is up does not actually serve `certificate`. */
+  async function expectServed(
+    listener: Bun.Server<WsData>,
+    certificate: CertificatePair,
+  ): Promise<void> {
+    const boundPort = listener.port;
+    if (boundPort === undefined) throw new Error("the listener did not report a port");
+    const want = new crypto.X509Certificate(certificate.cert).fingerprint256;
+    let failure = "";
+    // A handshake can fail once (a busy loop, a socket in TIME_WAIT from the
+    // listener that just closed); only a repeat is evidence the swap was wrong.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const seen = await servedFingerprint(boundPort);
+        if (seen === want) return;
+        failure = `the listener serves ${seen}, not the renewed ${want}`;
+      } catch (error) {
+        failure = errorMessage(error);
+      }
+      await Bun.sleep(50);
+    }
+    throw new Error(failure);
+  }
+
+  const tls =
+    tlsName === ""
+      ? null
+      : createTlsRuntime(tlsName, (certificate) => {
+          void applyCertificate(certificate).catch((error: unknown) => {
+            // A shutdown is already deciding this process's outcome.
+            if (stopped) return;
+            // The manager records the new certificate before it calls this hook
+            // (`AcmeManager.runIssue`), so it will not hand this pair over again.
+            // The chain it wrote to disk is the only copy left to serve, and only
+            // a fresh process binds it: exiting hands that to the supervisor.
+            logger.error(
+              `TLS: could not switch to the renewed certificate: ${errorMessage(error)}`,
+            );
+            process.exit(1);
+          });
+        });
+
+  /**
+   * Bind a listener. Called immediately without TLS, once the first certificate
+   * exists, and again on the same port to swap in a renewal.
+   */
+  function startListener(
+    certificate: CertificatePair | null,
+    bindPort: number = port,
+  ): Bun.Server<WsData> {
     // The registry is the route table: every contract has exactly one handler, and a
     // missing or orphan handler is a startup error rather than a silent 404.
     const handlers: RouteHandlers = {
@@ -123,7 +248,7 @@ export function startServer(options: StartOptions = {}): StartedServer {
       ...syncHandlers(hub, logger),
     };
     const instance = Bun.serve<WsData, never>({
-      port,
+      port: bindPort,
       // Every route is a table entry; `fetch` below only answers what no entry matched.
       routes: toRouteTable(HTTP, handlers, logger, { findUserByKey, findVaultById, findByKey }),
       // Bun's default is 10 s; the plugin may sit idle between saves longer than
@@ -311,6 +436,10 @@ export function startServer(options: StartOptions = {}): StartedServer {
     },
     installCertificate: applyCertificate,
     async stop() {
+      stopped = true;
+      // An issuance that completed while this ran would otherwise bind a listener
+      // after shutdown; the queue decides, and `apply` sees `stopped`.
+      await installing.catch(() => {});
       const current = server;
       server = null;
       tls?.manager.stop();
@@ -465,6 +594,54 @@ export function createChallengeListener(
 /** One line for an unknown thrown value. */
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Prove a certificate pair is usable, without touching the listening port.
+ *
+ * `Bun.serve` is the only thing that validates a pair the way the replacement will
+ * (PEM shape, key match, chain): binding it on an ephemeral port runs that setup
+ * and throws when the pair is bad, which is what keeps a broken renewal from
+ * costing the service the certificate it is already serving.
+ */
+function validatePair(certificate: CertificatePair): void {
+  const probe = Bun.serve({
+    port: 0,
+    tls: { cert: certificate.cert, key: certificate.key },
+    fetch: () => new Response(null),
+  });
+  void probe.stop(true);
+}
+
+/**
+ * The SHA-256 fingerprint of the certificate a listener presents, read from a real
+ * handshake on loopback.
+ *
+ * Trust is not the question — the listener belongs to this process — so the client
+ * accepts whatever it is handed and reports it. This is what turns "a renewal was
+ * requested" into "the port now answers with the renewed chain": without it a
+ * runtime that keeps the old key pair would only be noticed by the clients, days
+ * later, as an expired certificate.
+ */
+function servedFingerprint(port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = tlsConnect({ port, host: "127.0.0.1", rejectUnauthorized: false });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error("the listener did not complete a TLS handshake"));
+    }, 2000);
+    socket.once("secureConnect", () => {
+      clearTimeout(timer);
+      const peer = socket.getPeerCertificate();
+      socket.destroy();
+      resolve(peer.fingerprint256);
+    });
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(error);
+    });
+  });
 }
 
 /**

@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { X509Certificate } from "crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { connect, createServer as createNetServer } from "net";
 import { tmpdir } from "os";
@@ -25,6 +26,9 @@ const FIXTURE_DIR = fileURLToPath(new URL("../lib/tls/__fixtures__/", import.met
 /** A self-signed certificate for `IP:127.0.0.1` + `DNS:localhost`, valid to 2076. */
 const FIXTURE_CERT = readFileSync(join(FIXTURE_DIR, "cert.pem"), "utf8");
 const FIXTURE_KEY = readFileSync(join(FIXTURE_DIR, "key.pem"), "utf8");
+/** A second chain for the same address: what a renewal hands the listener. */
+const FIXTURE_CERT_2 = readFileSync(join(FIXTURE_DIR, "cert2.pem"), "utf8");
+const FIXTURE_KEY_2 = readFileSync(join(FIXTURE_DIR, "key2.pem"), "utf8");
 
 const ROOT = mkdtempSync(join(tmpdir(), "courier-start-test-"));
 const TLS_DIR = join(ROOT, "tls");
@@ -205,6 +209,38 @@ afterAll(async () => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 
+/** The SHA-256 fingerprint of a PEM chain's leaf certificate. */
+function fingerprintOf(pem: string): string {
+  return new X509Certificate(pem).fingerprint256;
+}
+
+/** What the listener at `port` presents to a client that trusts anything. */
+function servedFingerprint(port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = tlsConnect({ port, host: "127.0.0.1", rejectUnauthorized: false });
+    socket.once("secureConnect", () => {
+      const peer = socket.getPeerCertificate();
+      socket.destroy();
+      resolve(peer.fingerprint256);
+    });
+    socket.once("error", (error) => {
+      socket.destroy();
+      reject(error);
+    });
+  });
+}
+
+/** Whether a second server on `port` is refused, the way `scripts/dev.ts` asks. */
+function portIsExclusive(port: number): boolean {
+  try {
+    const extra = Bun.serve({ port, fetch: () => new Response(null) });
+    void extra.stop(true);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 describe("startServer with TLS_NAME set", () => {
   it("serves the certificate on disk over https and wss", async () => {
     writeFileSync(join(TLS_DIR, "fullchain.pem"), FIXTURE_CERT);
@@ -255,6 +291,67 @@ describe("startServer with TLS_NAME set", () => {
     await shutdown(started);
   });
 
+  it("swaps in a renewed certificate without a restart", async () => {
+    writeFileSync(join(TLS_DIR, "fullchain.pem"), FIXTURE_CERT);
+    writeFileSync(join(TLS_DIR, "privkey.pem"), FIXTURE_KEY);
+
+    const { started, port } = await boot();
+    expect(await servedFingerprint(port)).toBe(fingerprintOf(FIXTURE_CERT));
+    // The port is bound exclusively: a second `courier start` (or the dev loop's
+    // free-port probe) must fail here rather than split traffic with this one.
+    expect(portIsExclusive(port)).toBe(true);
+
+    // The renewal: the same call the ACME manager makes with a fresh chain.
+    await started.installCertificate({ cert: FIXTURE_CERT_2, key: FIXTURE_KEY_2 });
+
+    // Same port, new chain: the handshake a client makes now reports it. Without
+    // the rebind this still reads the first fingerprint — that is the bug that
+    // took every deployment down the day its first certificate expired, because
+    // Bun's `reload({ tls })` keeps the key pair the listener was bound with.
+    expect(await servedFingerprint(port)).toBe(fingerprintOf(FIXTURE_CERT_2));
+    // And the rebind did not leave the port shareable.
+    expect(portIsExclusive(port)).toBe(true);
+
+    // The replaced listener still serves the app's own answer on the same port.
+    expect((await httpsGet(port)).status).toBe(404);
+
+    await shutdown(started);
+  });
+
+  it("keeps the old chain serving when the new pair cannot be used", async () => {
+    writeFileSync(join(TLS_DIR, "fullchain.pem"), FIXTURE_CERT);
+    writeFileSync(join(TLS_DIR, "privkey.pem"), FIXTURE_KEY);
+
+    const { started, port } = await boot();
+
+    // A malformed pair has to fail before the running listener is closed: a bad
+    // renewal may not cost the service the certificate it is already serving.
+    await expect(
+      started.installCertificate({ cert: "not a pem", key: "not a pem" }),
+    ).rejects.toThrow();
+    expect(await servedFingerprint(port)).toBe(fingerprintOf(FIXTURE_CERT));
+    expect((await httpsGet(port)).status).toBe(404);
+
+    await shutdown(started);
+  });
+
+  it("applies renewals one at a time, and the last chain wins", async () => {
+    writeFileSync(join(TLS_DIR, "fullchain.pem"), FIXTURE_CERT);
+    writeFileSync(join(TLS_DIR, "privkey.pem"), FIXTURE_KEY);
+
+    const { started, port } = await boot();
+
+    // The manager does not await its callbacks, so two renewals can arrive together.
+    const first = started.installCertificate({ cert: FIXTURE_CERT_2, key: FIXTURE_KEY_2 });
+    const second = started.installCertificate({ cert: FIXTURE_CERT, key: FIXTURE_KEY });
+    await Promise.all([first, second]);
+
+    // Serialised and in order: the second renewal is the chain on the wire.
+    expect(await servedFingerprint(port)).toBe(fingerprintOf(FIXTURE_CERT));
+
+    await shutdown(started);
+  });
+
   it("waits for the first certificate instead of binding a listener that cannot serve", async () => {
     rmSync(join(TLS_DIR, "fullchain.pem"), { force: true });
     rmSync(join(TLS_DIR, "privkey.pem"), { force: true });
@@ -275,7 +372,7 @@ describe("startServer with TLS_NAME set", () => {
 
     // When the certificate arrives, the same call the manager makes binds the
     // listener — and the service serves it immediately.
-    started.installCertificate({ cert: FIXTURE_CERT, key: FIXTURE_KEY });
+    await started.installCertificate({ cert: FIXTURE_CERT, key: FIXTURE_KEY });
     const server = await started.ready;
     expect(server.port).toBeGreaterThan(0);
     const trusted = await httpsGet(server.port ?? 0);
