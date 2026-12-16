@@ -4,6 +4,8 @@
 
 端到端加密、实时同步，让你的 Obsidian 仓库在所有设备间保持一致。
 
+![Courier 在两台设备间同步一篇笔记](packages/plugin/assets/sync-demo.gif)
+
 Courier 是面向 Obsidian 的开源同步方案：桌面端与移动端插件、供从不打开 Obsidian 的机器使用的
 无头 CLI，以及一个由你自己运行的服务器。
 

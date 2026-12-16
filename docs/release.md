@@ -265,8 +265,8 @@ developed in: `scripts/mirror-plugin.ts` writes it from `packages/plugin`, `pack
   shared fixtures) and `__mocks__` removed (the mirror runs no
   tests, and their `@courier/testing` imports name a workspace package that is not there), the
   plugin's `scripts/build.ts` and nothing else from `scripts/`, a generated root `package.json` and
-  `bun.lock`, `manifest.json` at the root, the generated `README.md`, `LICENSE`, `.bun-version`,
-  `tsconfig.base.json`, and one workflow: `release.yml`.
+  `bun.lock`, `manifest.json` and the plugin's `assets/` at the root, the generated `README.md`,
+  `LICENSE`, `.bun-version`, `tsconfig.base.json`, and one workflow: `release.yml`.
 - **What it deliberately lacks**: a linter, a test runner, the installers, the docs. The review gate
   runs here over the same three packages (`bun run lint:review`), and the mirror's own scan is
   Obsidian's — duplicating either in the generated tree would be a second place to keep in step.
