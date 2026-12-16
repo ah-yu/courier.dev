@@ -177,6 +177,11 @@ function currentPID(): number {
   return (globalThis as { process?: { pid?: number } }).process?.pid ?? 0;
 }
 
+/** What the engine's `onSaveState` reaches after parsing the serialized state. */
+function persistState(host: EngineHost, json: string): void {
+  (host as unknown as { persistState(value: string): void }).persistState(json);
+}
+
 /**
  * Run `body` with the renderer's Node surface (`window.process`) replaced.
  *
@@ -963,6 +968,83 @@ describe("EngineHost", () => {
       // first sync — and it is stored beside `localVersions`, never inside it.
       expect(s.syncState?.bindCompleted).toBe(true);
       expect(saveSettings).toHaveBeenCalled();
+    });
+
+    it("does not rewrite data.json for an unchanged engine state", async () => {
+      const { host, settings: s, saveSettings } = await newHost(baseSettings());
+      track(host);
+      await host.start();
+      saveSettings.mockClear();
+
+      // Work that changed nothing still calls `persist()`: an idle settings poll is the
+      // one that did it every second, with the whole state serialized again.
+      persistState(host, host.engine!.serializeState());
+      await Promise.resolve();
+      expect(saveSettings).not.toHaveBeenCalled();
+
+      // A state that actually changed is written once, and an identical repeat is not.
+      const changed = '{"file-1":{"plainPath":"notes/a.md","lastKnownVersionId":null}}';
+      persistState(host, changed);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+      expect(s.syncState?.localVersions).toEqual({
+        "file-1": { plainPath: "notes/a.md", lastKnownVersionId: null },
+      });
+      persistState(host, changed);
+      await Promise.resolve();
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries the same engine state after a failed settings write", async () => {
+      const { host, saveSettings } = await newHost(baseSettings());
+      track(host);
+      await host.start();
+      saveSettings.mockClear();
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        saveSettings.mockRejectedValueOnce(new Error("disk full"));
+        const json = '{"file-1":{"plainPath":"notes/a.md","lastKnownVersionId":null}}';
+        persistState(host, json);
+        await waitFor(() => expect(errors).toHaveBeenCalledTimes(1));
+
+        // The failed write cleared the marker, so the same state is offered again.
+        persistState(host, json);
+        await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(2));
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it("coalesces settings writes queued in the same turn", async () => {
+      const { host, settings: s, saveSettings } = await newHost(baseSettings());
+      track(host);
+      await host.start();
+      saveSettings.mockClear();
+
+      persistState(host, '{"file-1":{"plainPath":"one.md","lastKnownVersionId":null}}');
+      persistState(host, '{"file-2":{"plainPath":"two.md","lastKnownVersionId":null}}');
+
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+      expect(s.syncState?.localVersions).toEqual({
+        "file-2": { plainPath: "two.md", lastKnownVersionId: null },
+      });
+    });
+
+    it("serialises a state write made while an earlier save is in flight", async () => {
+      const { host, saveSettings } = await newHost(baseSettings());
+      track(host);
+      await host.start();
+      saveSettings.mockClear();
+      const first = deferred();
+      saveSettings.mockImplementationOnce(() => first.promise);
+
+      persistState(host, '{"file-1":{"plainPath":"one.md","lastKnownVersionId":null}}');
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+      persistState(host, '{"file-2":{"plainPath":"two.md","lastKnownVersionId":null}}');
+      await Promise.resolve();
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+
+      first.resolve();
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(2));
     });
 
     it("keeps the recorded bind completion when a later state save lands", async () => {

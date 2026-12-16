@@ -233,6 +233,19 @@ export class EngineHost {
    * just took, so a start that lands mid-takeover is dropped rather than raced.
    */
   private takingOver = false;
+  /**
+   * The engine-state JSON last accepted for persistence.
+   *
+   * `SyncEngine.persist()` runs after work that may have changed nothing — a settings
+   * poll revisiting an unchanged file, a notification whose version is already applied —
+   * and every call used to rewrite the whole (hundreds of kilobytes) `localVersions` map
+   * with identical bytes. Comparing the serialized state first skips that before it is
+   * parsed; a failed save clears the marker so the next call retries.
+   */
+  private savedStateJson: string | null = null;
+  /** One settings save runs at a time; calls made while one is queued or running collapse. */
+  private saveQueued = false;
+  private saveChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly opts: EngineHostOptions) {
     // Normalized once, here: every scope consumer (the engine, the adapter) then
@@ -771,6 +784,7 @@ export class EngineHost {
    * a five-minute reconcile does not make the log look like it is churning.
    */
   private persistState(json: string): void {
+    if (json === this.savedStateJson) return;
     let localVersions: LocalVersionState = {};
     try {
       localVersions = JSON.parse(json) as LocalVersionState;
@@ -784,6 +798,7 @@ export class EngineHost {
       ...previous,
       localVersions,
     };
+    this.savedStateJson = json;
     this.saveSettingsSoon();
   }
 
@@ -806,11 +821,22 @@ export class EngineHost {
   /**
    * Persist settings without making the pass wait for the disk.
    *
-   * Fire and forget: a save failure must not fail the sync pass that produced it.
+   * Fire and forget: a save failure must not fail the sync pass that produced it. Saves
+   * are serialised so an older snapshot can never land after a newer one, and an
+   * identical engine state skips the write entirely (see `persistState`). A failure
+   * clears the marker, so the next call retries the same state.
    */
   private saveSettingsSoon(): void {
-    void Promise.resolve()
-      .then(() => this.opts.saveSettings())
-      .catch((err: unknown) => console.error("Courier: save settings failed:", err));
+    if (this.saveQueued) return;
+    this.saveQueued = true;
+    this.saveChain = this.saveChain.then(async () => {
+      this.saveQueued = false;
+      try {
+        await this.opts.saveSettings();
+      } catch (err: unknown) {
+        this.savedStateJson = null;
+        console.error("Courier: save settings failed:", err);
+      }
+    });
   }
 }
