@@ -2,6 +2,8 @@
 
 Sync your Obsidian vault across devices — end-to-end encrypted, in real time.
 
+![Courier syncing a note between two devices](assets/sync-demo.gif)
+
 This repository is the Obsidian plugin. The plugin is one client of **Courier**, an open-source sync
 solution you run yourself: this plugin for desktop and mobile, a headless CLI for machines that
 never open Obsidian, and one server that holds the encrypted copy of your vault. The server and the

@@ -23,6 +23,9 @@
  *   that do not exist there.
  * - `manifest.json` at the root: the directory reads it from the default branch, and the
  *   release assets are staged from it.
+ * - the plugin's `assets/` at the root: the README is written at the root, so its images must
+ *   resolve from there while the same README at `packages/plugin/README.md` resolves them
+ *   from its own directory.
  * - `package.json` + `bun.lock` generated here, so `bun install --frozen-lockfile` works in
  *   a checkout that has no monorepo above it.
  * - `.github/workflows/release.yml` from `.github/mirror/release.yml`: the mirror builds and
@@ -198,6 +201,9 @@ mkdirSync(join(target, ".github", "workflows"), { recursive: true });
 for (const name of PACKAGES) copyPackage(name);
 
 cpSync(join(repoRoot, "packages", "plugin", "manifest.json"), join(target, "manifest.json"));
+cpSync(join(repoRoot, "packages", "plugin", "assets"), join(target, "assets"), {
+  recursive: true,
+});
 cpSync(join(repoRoot, "LICENSE"), join(target, "LICENSE"));
 cpSync(join(repoRoot, ".bun-version"), join(target, ".bun-version"));
 cpSync(join(repoRoot, "tsconfig.base.json"), join(target, "tsconfig.base.json"));

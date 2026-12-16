@@ -4,6 +4,8 @@ English · [简体中文](README.zh-CN.md)
 
 Sync your Obsidian vault across devices — end-to-end encrypted, in real time.
 
+![Courier syncing a note between two devices](packages/plugin/assets/sync-demo.gif)
+
 Courier is an open-source sync solution for Obsidian: a plugin for desktop and mobile, a headless
 CLI for machines that never open Obsidian, and one server that you run yourself.
 
