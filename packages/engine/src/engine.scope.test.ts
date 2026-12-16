@@ -1040,6 +1040,62 @@ describe("SyncEngine — the sync scope", () => {
     expect(adapter.files.has(".obsidian/app.json")).toBe(true);
   });
 
+  it("does not re-decide a deleted settings file on every poll", async () => {
+    const saves: string[] = [];
+    const { engine, adapter, api } = await makeEngine(
+      (json) => saves.push(json),
+      undefined,
+      OBSIDIAN_DEFAULT,
+    );
+    adapter.files.set(".obsidian/app.json", encoder.encode('{"theme":"moonstone"}'));
+    await engine.initialSync();
+    const fileId = engine.fileIdForPath(".obsidian/app.json")!;
+
+    adapter.files.delete(".obsidian/app.json");
+    await engine.syncLocalSettings();
+    expect(api.chains.get(fileId)!.map((v) => v.action)).toEqual(["create", "delete"]);
+
+    // The chain's sync point is now this device's tombstone: an idle poll has nothing
+    // to delete and must neither push another tombstone nor rewrite the persisted state.
+    const pushed = api.pushed.length;
+    const state = engine.serializeState();
+    saves.length = 0;
+    await engine.syncLocalSettings();
+    await engine.syncLocalSettings();
+
+    expect(api.pushed).toHaveLength(pushed);
+    expect(saves).toEqual([]);
+    expect(engine.serializeState()).toBe(state);
+  });
+
+  it("retries a settings deletion whose push failed, and stops persisting once it lands", async () => {
+    const saves: string[] = [];
+    const { engine, adapter, api } = await makeEngine(
+      (json) => saves.push(json),
+      undefined,
+      OBSIDIAN_DEFAULT,
+    );
+    adapter.files.set(".obsidian/app.json", encoder.encode('{"theme":"moonstone"}'));
+    await engine.initialSync();
+    const fileId = engine.fileIdForPath(".obsidian/app.json")!;
+
+    api.offline = true;
+    adapter.files.delete(".obsidian/app.json");
+    await expect(engine.syncLocalSettings()).rejects.toThrow();
+    api.offline = false;
+
+    // The failed push removed the path mapping but kept the state entry; the next
+    // poll must retry the deletion from that entry, not answer "handled" and rewrite
+    // the state on every poll.
+    await engine.syncLocalSettings();
+    expect(api.chains.get(fileId)!.map((v) => v.action)).toEqual(["create", "delete"]);
+    const state = engine.serializeState();
+    saves.length = 0;
+    await engine.syncLocalSettings();
+    expect(saves).toEqual([]);
+    expect(engine.serializeState()).toBe(state);
+  });
+
   it("keeps every settings path out of a markdown-only listing", async () => {
     const { engine, adapter, api, key } = await makeEngine(undefined, undefined, MARKDOWN_ONLY);
     adapter.files.set(".obsidian/plugins/courier/data.json", encoder.encode("{}"));

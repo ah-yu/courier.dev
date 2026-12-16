@@ -1685,14 +1685,22 @@ export class SyncEngine {
 
       // A tracked settings file that vanished from the listing was deleted while
       // nothing was watching (this is the only host that can see it at all).
-      for (const entry of Object.values(this.state)) {
+      for (const [fileId, entry] of Object.entries(this.state)) {
         const path = entry.plainPath;
         if (!this.isSyncable(path) || !isConfigPath(path, this.scope)) continue;
         if (settings.has(path)) continue;
+        // A chain whose sync point is already this device's tombstone has nothing left
+        // to delete. Without this guard every poll re-decided the same deletion: it
+        // pushed another tombstone and persisted the state once per poll, forever.
+        if (this.isOwnTombstonePoint(fileId, path)) continue;
         // Re-read before believing the listing: a vault listing can lag a write,
         // and a lagging listing must never become a tombstone.
         if (await this.opts.adapter.readFile(path)) continue;
-        await this.handleLocalDelete(path);
+        // The chain is named by the state entry, not looked up by path: a deletion
+        // whose push failed has already dropped the path mapping while the entry
+        // stays (`prepareTombstone`), so a lookup by path would answer "handled",
+        // never retry the deletion, and persist the unchanged state on every poll.
+        await this.handleLocalDelete(path, undefined, fileId);
       }
     } finally {
       this.settingsPollRunning = false;
@@ -4897,17 +4905,21 @@ export class SyncEngine {
    * wait behind an exclusive operation (a large pull, a local burst), and a config-folder
    * conflict is settled on that moment.
    */
-  async handleLocalDelete(path: string, deletedAtMs?: number): Promise<void> {
+  async handleLocalDelete(path: string, deletedAtMs?: number, fileId?: string): Promise<void> {
     if (!this.isSyncable(path)) return;
     // The engine applying a peer's delete fires this same event; it must not be
     // echoed back to the server as a second tombstone.
     if (this.consumeSelfDelete(path)) return;
-    return this.schedule([path], () => this.applyLocalDelete(path, deletedAtMs));
+    return this.schedule([path], () => this.applyLocalDelete(path, deletedAtMs, fileId));
   }
 
   /** The work of {@link handleLocalDelete}, running inside its path job. */
-  private async applyLocalDelete(path: string, deletedAtMs?: number): Promise<void> {
-    const outcome = await this.resolveLocalDelete(path, undefined, deletedAtMs);
+  private async applyLocalDelete(
+    path: string,
+    deletedAtMs?: number,
+    fileId?: string,
+  ): Promise<void> {
+    const outcome = await this.resolveLocalDelete(path, fileId, deletedAtMs);
     if (outcome.kind === "handled") {
       this.persist();
       return;

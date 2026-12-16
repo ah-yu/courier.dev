@@ -531,6 +531,14 @@ file now lives at.
     cases, and the stamp cases in `large-file.e2e.test.ts` (the real filesystem, and a restart over the
     persisted state).
 
+- **A deleted settings file is not re-decided by the settings poll.** The poll's absence scan skips a
+  chain whose sync point is already this device's tombstone (`deleteVersionId` / `deletePath`), and
+  retries a deletion whose push failed through the state entry's fileId (the failed push has already
+  dropped the path mapping, which `prepareTombstone` expects to be gone). Without those guards, a
+  deleted config file whose state entry survives was treated as a fresh deletion on every poll: each
+  poll either pushed another tombstone or resolved the path lookup as "handled" and rewrote the
+  unchanged state. Covered by the `settings poll` cases in `engine.scope.test.ts`.
+
 - **An edit reuses the read the event handler already took, and a move reads nothing.** `applyLocalChange`
   reads the file once; `decideIncremental` reuses those bytes while a `stat` still matches the stamp they
   were read at (the same hint a pass trusts) and hands the hash it computed to `preparePush`, so an edit
