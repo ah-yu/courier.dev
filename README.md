@@ -32,91 +32,10 @@ CLI for machines that never open Obsidian, and one server that you run yourself.
 
 - Obsidian 1.13.0 or newer.
 
-## Quick start
+## Getting started
 
-> 💡 Prefer a GUI to the command line? [Courier desktop app](https://couriersync.dev/) deploys the
-> server for you: enter an address and a password, and it installs Courier, sets up HTTPS and
-> starts the service. The same window handles updates, backups and keys.
-
-Five steps; the [quick start guide](docs/quick-start.md) shows the same flow with the labels you
-will see in Obsidian.
-
-1. **Run a server.** Download the asset for your machine from the
-   [latest release](https://github.com/ah-yu/courier.dev/releases/latest), then create the database
-   and start it — leave it running: the database and blob store live in `data/` beside the binary.
-
-   Linux (x64):
-
-   ```bash
-   chmod +x courier-server-linux-x64
-   ./courier-server-linux-x64 migrate
-   ./courier-server-linux-x64 start --port 3002
-   ```
-
-   Linux (arm64):
-
-   ```bash
-   chmod +x courier-server-linux-arm64
-   ./courier-server-linux-arm64 migrate
-   ./courier-server-linux-arm64 start --port 3002
-   ```
-
-   macOS (Apple Silicon):
-
-   ```bash
-   chmod +x courier-server-darwin-arm64
-   ./courier-server-darwin-arm64 migrate
-   ./courier-server-darwin-arm64 start --port 3002
-   ```
-
-   Windows (x64, PowerShell):
-
-   ```powershell
-   .\courier-server-win-x64.exe migrate
-   .\courier-server-win-x64.exe start --port 3002
-   ```
-
-   `--port 3002` is only for this local first try; a server other machines reach needs TLS and the
-   address those clients use — see the
-   [quick start guide](docs/quick-start.md#1-run-a-server).
-
-2. **Create a host key.** Run the same binary with `apikey create admin` — Linux:
-   `./courier-server-linux-x64 apikey create admin`, macOS:
-   `./courier-server-darwin-arm64 apikey create admin`, Windows:
-   `.\courier-server-win-x64.exe apikey create admin`. It prints the host key (`ak_...`) — the
-   administrator credential, kept on the server and never pasted into a client.
-3. **Create your account and copy its user key.** With the server running, call the users API once —
-   `{server-url}` is `http://127.0.0.1:3002` on the server itself (or the address clients reach,
-   `https://{your-domain}:8443` once TLS is on), `{host-key}` is the `ak_...` key from step 2, and
-   `{user-name}` is any name you want the account to show.
-
-   Linux and macOS:
-
-   ```bash
-   curl -fsS -X POST {server-url}/api/users \
-     -H "Authorization: Bearer {host-key}" \
-     -H "Content-Type: application/json" \
-     -d '{"name":"{user-name}"}'
-   ```
-
-   Windows (PowerShell):
-
-   ```powershell
-   Invoke-RestMethod -Method Post -Uri "{server-url}/api/users" `
-     -Headers @{ Authorization = "Bearer {host-key}" } `
-     -ContentType "application/json" `
-     -Body '{"name":"{user-name}"}'
-   ```
-
-   The response's `key` is the user key (`ck_...`) every device signs in with, shared by the whole
-   account — treat it like a password.
-
-4. **Install the plugin.** In Obsidian: Settings → Community plugins → Browse → search for
-   **Courier** → Install → Enable. (Or copy the release's `main.js`, `manifest.json` and
-   `styles.css` into `<vault>/.obsidian/plugins/courier/`.)
-5. **Connect the vault.** Settings → Courier: enter `{server-url}` and `{user-key}`, sign in, then
-   create or choose a remote vault and enter its password — **it cannot be recovered if you lose
-   it**.
+Install the plugin or deploy the server by following the guides on the
+[Courier website](https://couriersync.dev/).
 
 ## Privacy and network use
 
@@ -140,7 +59,6 @@ will see in Obsidian.
 
 ## Documentation
 
-- [Quick start](docs/quick-start.md) — server, first device, second device.
 - [Documentation index](docs/README.md) — sync engine rules, scope, plugin, server, API, CLI and
   the release process.
 

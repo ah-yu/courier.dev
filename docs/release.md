@@ -222,8 +222,9 @@ tree, and this repository's release is what writes it:
   `minAppVersion` is the real minimum; `fundingUrl` exists only if the project accepts donations;
   `isDesktopOnly` is `false` only when no Node.js or Electron API is used.
 - **The README carries the policy disclosures**: that an account on a self-hosted server is required
-  for full functionality, and where the plugin's network requests go. The linked usage guide is
-  [quick-start.md](quick-start.md).
+  for full functionality, and where the plugin's network requests go. The linked usage guide is the
+  [Courier website](https://couriersync.dev/), which covers installing the plugin and deploying a
+  server.
 
 #### The review scanner, mirrored
 

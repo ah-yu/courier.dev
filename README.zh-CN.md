@@ -27,86 +27,9 @@ Courier 是面向 Obsidian 的开源同步方案：桌面端与移动端插件�
 
 - Obsidian 1.13.0 或更新版本。
 
-## 快速开始
+## 开始使用
 
-> 💡 更喜欢图形界面而不是命令行？[Courier 桌面端](https://couriersync.dev/) 替你部署服务器：填入一个
-> 地址和一个密码，它就会安装 Courier、配置 HTTPS 并启动服务。更新、备份和密钥管理也在同一个窗口里。
-
-五步即可完成；[快速开始指南](docs/quick-start.md) 走的是同一个流程，并附上 Obsidian 中会看到的界面
-文字。
-
-1. **运行服务器。** 从[最新发布](https://github.com/ah-yu/courier.dev/releases/latest)下载适合你
-   机器的构建，然后创建数据库并启动 —— 让它保持运行：数据库与内容存储就在二进制旁边的 `data/`。
-
-   Linux（x64）：
-
-   ```bash
-   chmod +x courier-server-linux-x64
-   ./courier-server-linux-x64 migrate
-   ./courier-server-linux-x64 start --port 3002
-   ```
-
-   Linux（arm64）：
-
-   ```bash
-   chmod +x courier-server-linux-arm64
-   ./courier-server-linux-arm64 migrate
-   ./courier-server-linux-arm64 start --port 3002
-   ```
-
-   macOS（Apple Silicon）：
-
-   ```bash
-   chmod +x courier-server-darwin-arm64
-   ./courier-server-darwin-arm64 migrate
-   ./courier-server-darwin-arm64 start --port 3002
-   ```
-
-   Windows（x64，PowerShell）：
-
-   ```powershell
-   .\courier-server-win-x64.exe migrate
-   .\courier-server-win-x64.exe start --port 3002
-   ```
-
-   `--port 3002` 只用于本机第一次试用；要让其他机器访问，需要启用 TLS 并使用客户端可达的地址，见
-   [快速开始指南](docs/quick-start.md#1-run-a-server)。
-
-2. **创建主机密钥。** 用同一个二进制运行 `apikey create admin`：Linux
-   `./courier-server-linux-x64 apikey create admin`，macOS
-   `./courier-server-darwin-arm64 apikey create admin`，Windows
-   `.\courier-server-win-x64.exe apikey create admin`。它输出主机密钥 `ak_...` —— 管理员凭据，
-   留在服务器上，不要填进客户端。
-3. **创建账号并复制用户密钥。** 服务器运行中，调用一次用户接口 —— `{server-url}` 在服务器本机上是
-   `http://127.0.0.1:3002`（其他机器填客户端可达的地址，启用 TLS 后是
-   `https://{your-domain}:8443`）；`{host-key}` 是第 2 步输出的 `ak_...` 主机密钥；`{user-name}`
-   是你给账号起的任意名称，会显示在插件的账号栏里。
-
-   Linux 和 macOS：
-
-   ```bash
-   curl -fsS -X POST {server-url}/api/users \
-     -H "Authorization: Bearer {host-key}" \
-     -H "Content-Type: application/json" \
-     -d '{"name":"{user-name}"}'
-   ```
-
-   Windows（PowerShell）：
-
-   ```powershell
-   Invoke-RestMethod -Method Post -Uri "{server-url}/api/users" `
-     -Headers @{ Authorization = "Bearer {host-key}" } `
-     -ContentType "application/json" `
-     -Body '{"name":"{user-name}"}'
-   ```
-
-   返回里的 `key` 就是用户密钥（`ck_...`），账号下所有设备都用它登录 —— 请像对待密码一样保管。
-
-4. **安装插件。** 在 Obsidian 中：设置 → 第三方插件 → 浏览 → 搜索 **Courier** → 安装 → 启用。
-   （或者把发布包中的 `main.js`、`manifest.json` 和 `styles.css` 复制到
-   `<vault>/.obsidian/plugins/courier/`。）
-5. **连接仓库。** 设置 → Courier：输入 `{server-url}` 和 `{user-key}`，登录，然后创建或选择一个
-   远程仓库并输入它的密码 —— **密码一旦丢失就无法找回**。
+安装插件或部署服务器，请按 [Courier 官网](https://couriersync.dev/zh/) 上的指南操作。
 
 ## 隐私与网络使用
 
@@ -126,7 +49,6 @@ Courier 是面向 Obsidian 的开源同步方案：桌面端与移动端插件�
 
 ## 文档
 
-- [快速开始](docs/quick-start.md) —— 服务器、第一台设备、第二台设备。
 - [文档索引](docs/README.md) —— 同步引擎规则、同步范围、插件、服务器、API、CLI 以及发布流程。
 
 ## 许可证
