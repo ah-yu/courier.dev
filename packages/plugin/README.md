@@ -20,7 +20,7 @@ To install by hand, copy this release's `main.js`, `manifest.json` and `styles.c
 
 - Obsidian 1.13.0 or newer.
 - A Courier server you run, and a user key on it. Without both there is nothing to sync to —
-  [the server is the other half](https://github.com/ah-yu/courier.dev#quick-start).
+  see the [self-hosting guides](https://couriersync.dev/#deploy).
 
 ## What the plugin does
 
@@ -62,8 +62,7 @@ To install by hand, copy this release's `main.js`, `manifest.json` and `styles.c
 
 ## Documentation
 
-- [Quick start](https://github.com/ah-yu/courier.dev/blob/main/docs/quick-start.md) — server, first
-  device, second device.
+- [Courier website](https://couriersync.dev/) — install the plugin and deploy a server.
 - [Documentation index](https://github.com/ah-yu/courier.dev/blob/main/docs/README.md).
 - Bugs and feature requests: [open an issue](https://github.com/ah-yu/courier.dev/issues).
 
